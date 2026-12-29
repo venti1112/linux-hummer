@@ -40,7 +40,6 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get upgrade -y
           sudo apt-get install -y \
             bc bison ca-certificates clang curl flex git kmod libarchive-tools \
             libelf-dev libssl-dev lld llvm make python3 tar xz-utils zstd
@@ -157,7 +156,6 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get upgrade -y
           sudo apt-get install -y \
             ca-certificates cpio curl e2fsprogs file libarchive-tools lz4 \
             python3 tar util-linux zstd
