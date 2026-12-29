@@ -40,6 +40,7 @@ mobile-broadband-provider-info
 hexagonrpcd
 steinerd
 denial-app-sensors
+denial-app-phone
 
 # Desktop dependencies and basic tools used by Denial and the system.
 polkit
