@@ -320,15 +320,20 @@ jobs:
           sudo cp out/kernel-release.txt "$STAGE/hummer-build/kernel-release.txt"
           mounts=()
           cleanup() {
-            for m in "${mounts[@]}"; do sudo umount "$m" 2>/dev/null || true; done
+            for ((i = ${#mounts[@]} - 1; i >= 0; i--)); do
+              sudo umount "${mounts[i]}" 2>/dev/null || true
+            done
           }
           trap cleanup EXIT
+          # chroot 里的 /proc/self/mounts 会跳过 chroot 之外的挂载点，不把根目录
+          # 自身 bind 进来就没有 "/" 条目，pacman 的剩余空间检查会直接失败。
+          sudo mount --bind "$STAGE" "$STAGE"
+          mounts+=("$STAGE")
           for path in /dev /dev/pts /proc /sys; do
             [ -e "$path" ] || continue
             sudo mkdir -p "$STAGE$path"
-            if sudo mount --bind "$path" "$STAGE$path" 2>/dev/null; then
-              mounts+=("$STAGE$path")
-            fi
+            sudo mount --bind "$path" "$STAGE$path"
+            mounts+=("$STAGE$path")
           done
           sudo chroot "$STAGE" /bin/bash /hummer-build/install-in-chroot.sh
           cleanup
