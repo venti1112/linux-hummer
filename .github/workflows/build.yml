@@ -23,6 +23,12 @@ jobs:
   kernel:
     name: Kernel and boot image
     runs-on: ubuntu-26.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_MAXSIZE: 3G
     steps:
       - name: Checkout image builder
         uses: actions/checkout@v7
@@ -35,13 +41,13 @@ jobs:
           repository: ${{ env.KERNEL_REPOSITORY }}
           ref: ${{ env.KERNEL_REF }}
           path: linux
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison ca-certificates clang curl flex git kmod libarchive-tools \
+            bc bison ca-certificates ccache clang curl flex git kmod libarchive-tools \
             libelf-dev libssl-dev lld llvm make python3 tar xz-utils zstd
 
       - name: Free disk space
@@ -71,6 +77,20 @@ jobs:
           echo "$AVBTOOL_SHA256  $GITHUB_WORKSPACE/build/avbtool.py" | sha256sum -c -
           chmod +x "$GITHUB_WORKSPACE/build/avbtool.py"
 
+      - name: Resolve kernel commit
+        id: kernel
+        run: echo "commit=$(git -C "$GITHUB_WORKSPACE/linux" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore ccache
+        id: ccache
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-kernel-${{ hashFiles('linux/arch/arm64/configs/defconfig', 'linux/arch/arm64/configs/hummer.config', 'linux-hummer/config/kernel.fragment') }}-${{ steps.kernel.outputs.commit }}
+          restore-keys: |
+            ccache-kernel-${{ hashFiles('linux/arch/arm64/configs/defconfig', 'linux/arch/arm64/configs/hummer.config', 'linux-hummer/config/kernel.fragment') }}-
+
       - name: Build kernel and create boot.img
         run: |
           set -euo pipefail
@@ -78,17 +98,17 @@ jobs:
           O="$GITHUB_WORKSPACE/build/kernel"
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$O" "$OUT"
-          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 defconfig
+          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" defconfig
           "$KERNEL/scripts/kconfig/merge_config.sh" -m -O "$O" "$O/.config" \
             "$KERNEL/arch/arm64/configs/hummer.config"
           if ! grep -q '^CONFIG_BLK_DEV_DM=y$' "$O/.config"; then
             "$KERNEL/scripts/kconfig/merge_config.sh" -m -O "$O" "$O/.config" \
               "$GITHUB_WORKSPACE/linux-hummer/config/kernel.fragment"
           fi
-          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 olddefconfig
-          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 -j"$(nproc)" \
+          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" olddefconfig
+          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" -j"$(nproc)" \
             Image modules qcom/sm8750-oneplus-hummer.dtb
-          release="$(make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 -s kernelrelease)"
+          release="$(make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" -s kernelrelease)"
           echo "$release" > "$OUT/kernel-release.txt"
           git -C "$KERNEL" rev-parse HEAD > "$OUT/kernel-commit.txt"
           cp "$O/arch/arm64/boot/Image" "$OUT/Image"
@@ -139,6 +159,18 @@ jobs:
               "--flags", "0",
           ], check=True)
           PY
+
+      - name: Show ccache stats
+        if: always()
+        run: ccache -s
+
+      - name: Save ccache
+        if: always() && steps.ccache.outputs.cache-hit != 'true' && steps.ccache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v7
