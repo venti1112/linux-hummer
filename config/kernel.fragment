@@ -1,0 +1,2 @@
+# Built-in device-mapper linear target is required by Skyward's /skyward/map.
+CONFIG_BLK_DEV_DM=y

@@ -1,0 +1,12 @@
+pkgname=hummer-firmware
+pkgver=17.0.0.102
+pkgrel=1
+pkgdesc="OnePlus Ace 5 Pro firmware and audio topology"
+arch=(aarch64)
+url="https://github.com/venti1112/linux-hummer"
+license=(custom:OnePlus)
+options=(!strip !debug)
+
+package() {
+	cp -a --no-preserve=ownership "$startdir/usr" "$pkgdir/"
+}

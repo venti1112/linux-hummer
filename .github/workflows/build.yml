@@ -1,0 +1,336 @@
+name: Build Skyward Second System
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KERNEL_REPOSITORY: venti1112/linux
+  KERNEL_REF: hummer
+  BOOT_PARTITION_SIZE: "100663296"
+  BOOT_SALT: 8af727db05be0c7b1cb4ef324e2bba26c4588830ab6f5999a49fffe3b38ef6c9
+  INIT_BOOT_PARTITION_SIZE: "8388608"
+  INIT_BOOT_SALT: 45b398b912149670e597cf1e6c51383a3941873eefc0b7c484eee4d37e059b4c
+  ROOTFS_SIZE_BYTES: "8000000000"
+  ROOTFS_LABEL: hummer-rootfs
+  ROOTFS_UUID: 36c333fd-1eb8-42cf-901e-764a03fda346
+  AVBTOOL_URL: https://android.googlesource.com/platform/external/avb/+/refs/tags/android-15.0.0_r1/avbtool.py?format=TEXT
+  AVBTOOL_SHA256: 78a50c8620985709f2e131cf948dcd66ecc43f09ed735e09d75751a7e21e4eb8
+
+jobs:
+  kernel:
+    name: Kernel and boot image
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout image builder
+        uses: actions/checkout@v7
+        with:
+          path: linux-hummer
+
+      - name: Checkout kernel
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.KERNEL_REPOSITORY }}
+          ref: ${{ env.KERNEL_REF }}
+          path: linux
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get upgrade -y
+          sudo apt-get install -y \
+            bc bison ca-certificates clang curl flex git kmod libarchive-tools \
+            libelf-dev libssl-dev lld llvm make python3 tar xz-utils zstd
+
+      - name: Fetch avbtool
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          curl -fsSL "$AVBTOOL_URL" | base64 -d > "$GITHUB_WORKSPACE/build/avbtool.py"
+          echo "$AVBTOOL_SHA256  $GITHUB_WORKSPACE/build/avbtool.py" | sha256sum -c -
+          chmod +x "$GITHUB_WORKSPACE/build/avbtool.py"
+
+      - name: Build kernel and create boot.img
+        run: |
+          set -euo pipefail
+          KERNEL="$GITHUB_WORKSPACE/linux"
+          O="$GITHUB_WORKSPACE/build/kernel"
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$O" "$OUT"
+          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 defconfig
+          "$KERNEL/scripts/kconfig/merge_config.sh" -m -O "$O" "$O/.config" \
+            "$KERNEL/arch/arm64/configs/hummer.config"
+          if ! grep -q '^CONFIG_BLK_DEV_DM=y$' "$O/.config"; then
+            "$KERNEL/scripts/kconfig/merge_config.sh" -m -O "$O" "$O/.config" \
+              "$GITHUB_WORKSPACE/linux-hummer/config/kernel.fragment"
+          fi
+          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 olddefconfig
+          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 -j"$(nproc)" \
+            Image modules qcom/sm8750-oneplus-hummer.dtb
+          release="$(make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 -s kernelrelease)"
+          echo "$release" > "$OUT/kernel-release.txt"
+          git -C "$KERNEL" rev-parse HEAD > "$OUT/kernel-commit.txt"
+          cp "$O/arch/arm64/boot/Image" "$OUT/Image"
+          cp "$O/arch/arm64/boot/dts/qcom/sm8750-oneplus-hummer.dtb" "$OUT/sm8750-oneplus-hummer.dtb"
+          cp "$O/System.map" "$OUT/System.map"
+          cp "$O/.config" "$OUT/kernel.config"
+          M="$GITHUB_WORKSPACE/build/modules"
+          mkdir -p "$M/usr"
+          make -C "$KERNEL" O="$O" ARCH=arm64 LLVM=1 INSTALL_MOD_PATH="$M/usr" \
+            INSTALL_MOD_STRIP=--strip-unneeded modules_install
+          find "$M/usr/lib/modules/$release" -maxdepth 1 -type l \
+            \( -name build -o -name source \) -delete
+          depmod -b "$M/usr" -a "$release"
+          tar --zstd --owner=0 --group=0 -cf "$OUT/kernel-modules.tar.zst" -C "$M" usr
+          python3 - "$OUT/Image" "$OUT/boot.img" "$BOOT_PARTITION_SIZE" "$BOOT_SALT" \
+            "$GITHUB_WORKSPACE/build/avbtool.py" <<'PY'
+          import struct
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          page = 4096
+          kernel = Path(sys.argv[1]).read_bytes()
+          output = Path(sys.argv[2])
+          partition_size = int(sys.argv[3])
+          salt = sys.argv[4]
+          avbtool = sys.argv[5]
+
+          header = bytearray(page)
+          header[:8] = b"ANDROID!"
+          struct.pack_into("<IIII", header, 8, len(kernel), 0, 0, 1584)
+          struct.pack_into("<I", header, 40, 4)
+          struct.pack_into("<I", header, 1580, 0)
+          raw = bytearray(header)
+          raw.extend(kernel)
+          raw.extend(b"\0" * (-len(raw) % page))
+          output.write_bytes(raw)
+          subprocess.run([
+              sys.executable, avbtool, "add_hash_footer",
+              "--image", str(output),
+              "--partition_size", str(partition_size),
+              "--partition_name", "boot",
+              "--salt", salt,
+              "--hash_algorithm", "sha256",
+              "--algorithm", "NONE",
+              "--rollback_index", "0",
+              "--rollback_index_location", "0",
+              "--flags", "0",
+          ], check=True)
+          PY
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-images
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            out/boot.img
+            out/Image
+            out/System.map
+            out/sm8750-oneplus-hummer.dtb
+            out/kernel.config
+            out/kernel-release.txt
+            out/kernel-commit.txt
+            out/kernel-modules.tar.zst
+
+  images:
+    name: Initramfs, rootfs and Skyward package
+    runs-on: ubuntu-26.04-arm
+    needs: kernel
+    steps:
+      - name: Check out image builder
+        uses: actions/checkout@v7
+        with:
+          path: linux-hummer
+
+      - name: Download kernel artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: kernel-images
+          path: out
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get upgrade -y
+          sudo apt-get install -y \
+            ca-certificates cpio curl e2fsprogs file libarchive-tools lz4 \
+            python3 tar util-linux zstd
+
+      - name: Fetch avbtool
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          curl -fsSL "$AVBTOOL_URL" | base64 -d > "$GITHUB_WORKSPACE/build/avbtool.py"
+          echo "$AVBTOOL_SHA256  $GITHUB_WORKSPACE/build/avbtool.py" | sha256sum -c -
+          chmod +x "$GITHUB_WORKSPACE/build/avbtool.py"
+
+      - name: Build initramfs and init_boot.img
+        run: |
+          set -euo pipefail
+          ROOT="$GITHUB_WORKSPACE/build/initramfs-root"
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$ROOT" "$OUT"
+          find "$ROOT" -mindepth 1 -delete
+          mkdir -p "$ROOT"/{bin,dev,proc,sys,root,run,mnt}
+          install -m 0755 "$GITHUB_WORKSPACE/linux-hummer/initramfs/init" "$ROOT/init"
+          bsdtar -xOf "$GITHUB_WORKSPACE/linux-hummer/initramfs/busybox-1.36.1-4-aarch64.pkg.tar.xz" \
+            usr/bin/busybox > "$ROOT/bin/busybox"
+          chmod 0755 "$ROOT/bin/busybox"
+          file "$ROOT/bin/busybox" | grep -q 'ARM aarch64.*statically linked'
+          CPIO="$GITHUB_WORKSPACE/build/initramfs.cpio"
+          rm -f "$CPIO" "$OUT/initramfs.cpio.lz4"
+          (
+            cd "$ROOT"
+            find . -print0 | LC_ALL=C sort -z |
+              cpio --null --quiet -o --format=newc --owner=0:0 --reproducible > "$CPIO"
+          )
+          lz4 -l -9 -f "$CPIO" "$OUT/initramfs.cpio.lz4" >/dev/null
+          python3 - "$OUT/initramfs.cpio.lz4" "$OUT/init_boot.img" \
+            "$INIT_BOOT_PARTITION_SIZE" "$INIT_BOOT_SALT" "$GITHUB_WORKSPACE/build/avbtool.py" <<'PY'
+          import struct
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          page = 4096
+          ramdisk = Path(sys.argv[1]).read_bytes()
+          output = Path(sys.argv[2])
+          partition_size = int(sys.argv[3])
+          salt = sys.argv[4]
+          avbtool = sys.argv[5]
+
+          header = bytearray(page)
+          header[:8] = b"ANDROID!"
+          struct.pack_into("<IIII", header, 8, 0, len(ramdisk), 0, 1584)
+          struct.pack_into("<I", header, 40, 4)
+          struct.pack_into("<I", header, 1580, 0)
+          raw = bytearray(header)
+          raw.extend(ramdisk)
+          raw.extend(b"\0" * (-len(raw) % page))
+          output.write_bytes(raw)
+          subprocess.run([
+              sys.executable, avbtool, "add_hash_footer",
+              "--image", str(output),
+              "--partition_size", str(partition_size),
+              "--partition_name", "init_boot",
+              "--salt", salt,
+              "--hash_algorithm", "sha256",
+              "--algorithm", "NONE",
+              "--rollback_index", "0",
+              "--rollback_index_location", "0",
+              "--flags", "0",
+          ], check=True)
+          PY
+
+      - name: Build rootfs
+        run: |
+          set -euo pipefail
+          STAGE="$GITHUB_WORKSPACE/build/rootfs-stage"
+          TARBALL="$GITHUB_WORKSPACE/build/cache/ArchLinuxARM-aarch64-latest.tar.gz"
+          if [ ! -f "$TARBALL" ]; then
+            mkdir -p "$(dirname "$TARBALL")"
+            curl -fL --retry 3 -o "$TARBALL" \
+              http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          fi
+          sudo mkdir -p "$STAGE"
+          sudo find "$STAGE" -mindepth 1 -delete
+          sudo tar --numeric-owner --xattrs --xattrs-include='*' -xpf "$TARBALL" -C "$STAGE"
+          sudo install -m 0644 linux-hummer/rootfs/pacman.conf "$STAGE/etc/pacman.conf"
+          sudo rm -f "$STAGE/etc/resolv.conf"
+          sudo install -m 0644 /etc/resolv.conf "$STAGE/etc/resolv.conf"
+          sudo mkdir -p "$STAGE/hummer-build"
+          sudo cp -a linux-hummer/packages/. "$STAGE/hummer-build/"
+          sudo cp linux-hummer/rootfs/packages.txt "$STAGE/hummer-build/packages.txt"
+          sudo cp linux-hummer/keys/denial-repo-key.asc "$STAGE/hummer-build/denial-repo-key.asc"
+          sudo cp out/kernel-modules.tar.zst "$STAGE/hummer-build/kernel-modules.tar.zst"
+          sudo cp out/kernel-release.txt "$STAGE/hummer-build/kernel-release.txt"
+          mounts=()
+          cleanup() {
+            for m in "${mounts[@]}"; do sudo umount "$m" 2>/dev/null || true; done
+          }
+          trap cleanup EXIT
+          for path in /dev /dev/pts /proc /sys; do
+            [ -e "$path" ] || continue
+            sudo mkdir -p "$STAGE$path"
+            if sudo mount --bind "$path" "$STAGE$path" 2>/dev/null; then
+              mounts+=("$STAGE$path")
+            fi
+          done
+          sudo chroot "$STAGE" /bin/bash /hummer-build/install-in-chroot.sh
+          cleanup
+          trap - EXIT
+          mkdir -p out
+          find "$STAGE/hummer-build" -maxdepth 2 -name 'hummer-*.pkg.tar.*' \
+            -exec sudo cp -t out {} +
+          sudo chown "$(id -u):$(id -g)" out/hummer-*.pkg.tar.*
+          sudo find "$STAGE/hummer-build" -mindepth 1 -delete
+          sudo rmdir "$STAGE/hummer-build"
+          sudo rm -f "$STAGE/etc/resolv.conf"
+          sudo ln -s /run/systemd/resolve/resolv.conf "$STAGE/etc/resolv.conf"
+          sudo rm -f out/rootfs.img
+          sudo truncate -s "$ROOTFS_SIZE_BYTES" out/rootfs.img
+          sudo mkfs.ext4 -q -F -L "$ROOTFS_LABEL" -U "$ROOTFS_UUID" -m 1 \
+            -E lazy_itable_init=1,lazy_journal_init=1 -d "$STAGE" out/rootfs.img
+          sudo e2fsck -fn out/rootfs.img >/dev/null
+          sudo chown "$(id -u):$(id -g)" out/rootfs.img
+
+      - name: Build Skyward second-system package
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < out/kernel-release.txt)"
+          version="${version:0:32}"
+          cat > out/system.toml <<EOF
+          id = "linux-hummer"
+          name = "Arch Linux ARM"
+          version = "$version"
+          filesystem = "ext4"
+          init = "/sbin/init"
+          EOF
+          zip_name="skyward-linux-hummer-$version.zip"
+          rm -f "out/$zip_name"
+          python3 - "$PWD/out" "$zip_name" <<'PY'
+          import sys
+          import tomllib
+          import zipfile
+          from pathlib import Path
+
+          out = Path(sys.argv[1])
+          zip_path = out / sys.argv[2]
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as package:
+              for name in ("system.toml", "boot.img", "init_boot.img", "rootfs.img"):
+                  package.write(out / name, arcname=name)
+          with zipfile.ZipFile(zip_path) as package:
+              assert {"system.toml", "boot.img", "init_boot.img", "rootfs.img"} <= set(package.namelist())
+              manifest = tomllib.loads(package.read("system.toml").decode())
+              assert manifest["id"] != "installed" and len(manifest["id"]) <= 32
+              assert 0 < len(manifest["name"]) <= 32 and len(manifest["version"]) <= 32
+          PY
+          (
+            cd out
+            files=(boot.img init_boot.img rootfs.img system.toml "$zip_name")
+            for pkg in hummer-*.pkg.tar.*; do
+              [ -f "$pkg" ] && files+=("$pkg")
+            done
+            sha256sum "${files[@]}" > SHA256SUMS
+          )
+
+      - name: Upload Skyward and image artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: skyward-linux-hummer
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            out/boot.img
+            out/init_boot.img
+            out/initramfs.cpio.lz4
+            out/hummer-*.pkg.tar.*
+            out/skyward-*.zip
+            out/system.toml
+            out/SHA256SUMS

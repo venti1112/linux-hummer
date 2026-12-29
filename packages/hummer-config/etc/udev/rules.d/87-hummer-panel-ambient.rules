@@ -1,0 +1,2 @@
+# AA590 always-on display controls, writable by the graphical session group.
+SUBSYSTEM=="mipi-dsi", KERNEL=="ae94000.dsi.0", RUN+="/usr/bin/chgrp video /sys%p/ambient /sys%p/ambient_brightness /sys%p/ambient_low_power", RUN+="/usr/bin/chmod g+w /sys%p/ambient /sys%p/ambient_brightness /sys%p/ambient_low_power"

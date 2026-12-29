@@ -1,0 +1,162 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# OnePlus Ace 5 Pro (Hummer) first stage for a Skyward second system.
+
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+GADGET=/sys/kernel/config/usb_gadget/hummer
+NEWROOT=/root
+
+mkdir -p /proc /sys /dev /run /root /mnt
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mkdir -p /sys/kernel/config
+mount -t configfs none /sys/kernel/config 2>/dev/null || true
+
+log() {
+	echo "linux-hummer-init: $*"
+	echo "<6>linux-hummer-init: $*" > /dev/kmsg 2>/dev/null || true
+}
+
+setup_usb_gadget() {
+	if [ ! -d /sys/kernel/config/usb_gadget ]; then
+		log "configfs usb_gadget unavailable"
+		return 0
+	fi
+
+	mkdir -p "$GADGET"
+	echo 0x1d6b > "$GADGET/idVendor"
+	echo 0x0104 > "$GADGET/idProduct"
+	echo 0x0200 > "$GADGET/bcdUSB"
+	echo 0x0100 > "$GADGET/bcdDevice"
+
+	mkdir -p "$GADGET/strings/0x409"
+	echo "OnePlus" > "$GADGET/strings/0x409/manufacturer"
+	echo "Ace 5 Pro Linux" > "$GADGET/strings/0x409/product"
+	echo "hummer-linux" > "$GADGET/strings/0x409/serialnumber"
+
+	mkdir -p "$GADGET/configs/c.1/strings/0x409"
+	echo "console+network" > "$GADGET/configs/c.1/strings/0x409/configuration"
+
+	mkdir -p "$GADGET/functions/acm.usb0"
+	[ -e "$GADGET/configs/c.1/acm.usb0" ] ||
+		ln -s "$GADGET/functions/acm.usb0" "$GADGET/configs/c.1/acm.usb0"
+
+	mkdir -p "$GADGET/functions/ecm.usb0"
+	echo "02:00:00:00:00:02" > "$GADGET/functions/ecm.usb0/dev_addr" 2>/dev/null || true
+	echo "02:00:00:00:00:01" > "$GADGET/functions/ecm.usb0/host_addr" 2>/dev/null || true
+	[ -e "$GADGET/configs/c.1/ecm.usb0" ] ||
+		ln -s "$GADGET/functions/ecm.usb0" "$GADGET/configs/c.1/ecm.usb0"
+
+	udc=""
+	for node in /sys/class/udc/*; do
+		[ -e "$node" ] || continue
+		udc=${node##*/}
+		break
+	done
+
+	if [ -n "$udc" ]; then
+		echo "$udc" > "$GADGET/UDC" 2>/dev/null || true
+		log "bound UDC $udc (ACM + ECM)"
+	else
+		log "no UDC found"
+	fi
+}
+
+start_shell() {
+	tty="$1"
+	[ -c "$tty" ] || return 0
+	(
+		while true; do
+			/bin/busybox setsid -c /bin/busybox sh -c '
+				echo
+				echo "HUMMER_LINUX_RESCUE_OK"
+				echo "kernel: $(uname -a)"
+				echo "cmdline: $(cat /proc/cmdline 2>/dev/null)"
+				echo "dmesg tail:"
+				dmesg 2>/dev/null | tail -n 60
+				echo
+				exec /bin/busybox sh -i
+			' < "$tty" > "$tty" 2>&1
+			sleep 1
+		done
+	) &
+}
+
+run_rescue() {
+	log "falling back to rescue shell"
+	setup_usb_gadget
+	i=0
+	while [ ! -c /dev/ttyGS0 ] && [ "$i" -lt 20 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	start_shell /dev/ttyGS0
+	start_shell /dev/ttyMSM0
+	while true; do
+		sleep 3600
+	done
+}
+
+repair_lib_merge() {
+	root="$1"
+	if [ ! -L "$root/lib" ] && [ -d "$root/lib" ] && [ -d "$root/usr/lib" ]; then
+		log "repairing /lib after a non-usrmerge module install"
+		cp -a "$root/lib"/. "$root/usr/lib"/
+		rm -rf "$root/lib"
+		ln -s usr/lib "$root/lib"
+	fi
+}
+
+start_skyward_root() {
+	if [ ! -x /skyward/map ]; then
+		log "Skyward did not append /skyward/map"
+		return 1
+	fi
+	if [ ! -f /skyward/system.toml ]; then
+		log "Skyward did not append /skyward/system.toml"
+		return 1
+	fi
+
+	log "mapping the Skyward root area"
+	node="$(/skyward/map)" || {
+		log "Skyward map failed"
+		return 1
+	}
+	if [ -z "$node" ] || [ ! -b "$node" ]; then
+		log "Skyward map did not create a block device: $node"
+		return 1
+	fi
+	log "mapped root device: $node"
+
+	mkdir -p "$NEWROOT"
+	if ! mount -t ext4 -o rw,noatime "$node" "$NEWROOT"; then
+		log "failed to mount $node"
+		return 1
+	fi
+	log "mounted $node on $NEWROOT"
+
+	repair_lib_merge "$NEWROOT"
+
+	if [ ! -x "$NEWROOT/usr/lib/systemd/systemd" ] || [ ! -x "$NEWROOT/usr/bin/bash" ]; then
+		log "rootfs sanity check failed"
+		umount "$NEWROOT" 2>/dev/null || true
+		return 1
+	fi
+
+	log "switching to systemd"
+	exec /bin/busybox switch_root "$NEWROOT" /sbin/init
+}
+
+log "init reached; kernel=$(uname -r)"
+setup_usb_gadget
+
+if start_skyward_root; then
+	exit 0
+fi
+
+run_rescue

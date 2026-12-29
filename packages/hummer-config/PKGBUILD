@@ -1,0 +1,15 @@
+pkgname=hummer-config
+pkgver=17.0.0.102
+pkgrel=1
+pkgdesc="OnePlus Ace 5 Pro system configuration"
+arch=(any)
+url="https://github.com/venti1112/linux-hummer"
+license=(MIT)
+depends=(systemd networkmanager bluez denial)
+options=(!strip !debug)
+
+package() {
+	cp -a --no-preserve=ownership "$startdir/etc" "$pkgdir/"
+	cp -a --no-preserve=ownership "$startdir/usr" "$pkgdir/"
+	chmod 0600 "$pkgdir/etc/NetworkManager/system-connections/hummer-usb.nmconnection"
+}

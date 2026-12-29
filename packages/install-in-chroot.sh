@@ -1,0 +1,58 @@
+#!/bin/bash
+set -euxo pipefail
+
+root=/hummer-build
+release="$(tr -d '\r\n' < "$root/kernel-release.txt")"
+modules_pkgver="${release//-/.}"
+mkdir -p "$root/work"
+export TMPDIR="$root/work" TEMP="$root/work" TMP="$root/work"
+
+pacman-key --init
+pacman-key --populate archlinux archlinuxarm
+pacman-key --add "$root/denial-repo-key.asc"
+pacman-key --lsign-key AE4108FA5E91E26BE0EE331E0F5B3AD16E023091
+pacman -Syu --noconfirm
+
+mapfile -t packages < <(
+	sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+		"$root/packages.txt" | grep -v '^$'
+)
+pacman -S --noconfirm --needed vulkan-freedreno fakeroot sudo "${packages[@]}"
+
+tar --zstd -xf "$root/kernel-modules.tar.zst" -C "$root/hummer-kernel-modules"
+chown -R 1000:1000 "$root"
+# The ALARM tarball carries an unowned /etc/hostname; hummer-config owns it.
+rm -f /etc/hostname
+
+install -d -m 0750 /etc/sudoers.d
+printf 'alarm ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/99-hummer-makepkg
+chmod 0440 /etc/sudoers.d/99-hummer-makepkg
+
+runuser -u alarm -- env HOME=/home/alarm USER=alarm LOGNAME=alarm TMPDIR="$root/work" /bin/bash -euxc "
+	cd $root/hummer-firmware
+	makepkg -si --noconfirm
+	cd $root/hummer-config
+	makepkg -si --noconfirm
+	cd $root/hummer-kernel-modules
+	HUMMER_KERNEL_PKGVER='$modules_pkgver' makepkg -si --noconfirm
+"
+rm -f /etc/sudoers.d/99-hummer-makepkg
+
+install -d /etc/systemd/system/{multi-user.target.wants,sysinit.target.wants,getty.target.wants}
+ln -sfn /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
+ln -sfn /usr/lib/systemd/system/bluetooth.service /etc/systemd/system/multi-user.target.wants/bluetooth.service
+ln -sfn /usr/lib/systemd/system/sshd.service /etc/systemd/system/multi-user.target.wants/sshd.service
+ln -sfn /usr/lib/systemd/system/denial.service /etc/systemd/system/multi-user.target.wants/denial.service
+ln -sfn /usr/lib/systemd/system/systemd-resolved.service /etc/systemd/system/sysinit.target.wants/systemd-resolved.service
+ln -sfn /usr/lib/systemd/system/systemd-growfs-root.service /etc/systemd/system/sysinit.target.wants/systemd-growfs-root.service
+ln -sfn /usr/lib/systemd/system/serial-getty@.service /etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
+ln -sfn /usr/lib/systemd/system/serial-getty@.service /etc/systemd/system/getty.target.wants/serial-getty@ttyMSM0.service
+for unit in systemd-networkd.service systemd-networkd.socket \
+	systemd-networkd-wait-online.service efi.automount efi.mount \
+	boot.automount boot.mount; do
+	ln -sfn /dev/null "/etc/systemd/system/$unit"
+done
+
+usermod -aG audio,input,render,video alarm
+pacman -Scc --noconfirm
+pacman -Q hummer-firmware hummer-kernel-modules hummer-config

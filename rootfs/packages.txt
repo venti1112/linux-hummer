@@ -1,0 +1,40 @@
+# Arch Linux ARM base and the device's userspace.
+base
+archlinuxarm-keyring
+sudo
+openssh
+
+# Networking: NetworkManager is the only network manager.
+networkmanager
+wpa_supplicant
+iw
+wireless-regdb
+
+# Bluetooth and HID peripherals.
+bluez
+bluez-utils
+
+# Audio output, microphones and session management.
+pipewire
+pipewire-audio
+pipewire-pulse
+wireplumber
+alsa-utils
+
+# Official Denial and settings. Vulkan must use the Adreno driver; no
+# software Vulkan fallback is installed.
+denial
+denial-flutter-engine
+vulkan-freedreno
+
+# Desktop dependencies and basic tools used by Denial and the system.
+polkit
+upower
+archlinux-appstream-data
+noto-fonts-emoji
+xorg-xwayland
+kitty
+nano
+less
+diffutils
+htop
