@@ -43,6 +43,9 @@ ln -sfn /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi
 ln -sfn /usr/lib/systemd/system/bluetooth.service /etc/systemd/system/multi-user.target.wants/bluetooth.service
 ln -sfn /usr/lib/systemd/system/sshd.service /etc/systemd/system/multi-user.target.wants/sshd.service
 ln -sfn /usr/lib/systemd/system/denial.service /etc/systemd/system/multi-user.target.wants/denial.service
+ln -sfn /usr/lib/systemd/system/dmail.service /etc/systemd/system/multi-user.target.wants/dmail.service
+ln -sfn '/usr/lib/systemd/system/hexagonrpcd@.service' '/etc/systemd/system/multi-user.target.wants/hexagonrpcd@adsp.service'
+ln -sfn /usr/lib/systemd/system/steinerd.service /etc/systemd/system/multi-user.target.wants/steinerd.service
 ln -sfn /usr/lib/systemd/system/systemd-resolved.service /etc/systemd/system/sysinit.target.wants/systemd-resolved.service
 ln -sfn /usr/lib/systemd/system/systemd-growfs-root.service /etc/systemd/system/sysinit.target.wants/systemd-growfs-root.service
 ln -sfn /usr/lib/systemd/system/serial-getty@.service /etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
@@ -53,6 +56,7 @@ for unit in systemd-networkd.service systemd-networkd.socket \
 	ln -sfn /dev/null "/etc/systemd/system/$unit"
 done
 
+getent group dmail >/dev/null && usermod -aG dmail alarm
 usermod -aG audio,input,render,video alarm
 pacman -Scc --noconfirm
 pacman -Q hummer-firmware hummer-kernel-modules hummer-config

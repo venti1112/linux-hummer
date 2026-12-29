@@ -27,6 +27,20 @@ denial
 denial-flutter-engine
 vulkan-freedreno
 
+# Cellular modem and data path. dmail replaces ModemManager on Denial.
+qrtr
+rmtfs
+tqftpserv
+dmail
+mobile-broadband-provider-info
+
+# Sensors on the ADSP: hexagonrpcd serves the sensor core its stock
+# configuration, steinerd exposes acceleration, rotation, compass, light
+# and proximity to Denial.
+hexagonrpcd
+steinerd
+denial-app-sensors
+
 # Desktop dependencies and basic tools used by Denial and the system.
 polkit
 upower
