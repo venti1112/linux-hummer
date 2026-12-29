@@ -1,0 +1,19 @@
+# OnePlus Ace 5 Pro's SM8750 modem and IPA v5.5 data path.  The AP_MODEM
+# endpoints in the stock IPA 5.5 table are 2 (uplink producer) and 24
+# (downlink consumer); dmail uses QMAP v5 on rmnet_ipa0.
+[data]
+ipa_netdev = "rmnet_ipa0"
+dpm = { ep_type = "embedded", iface = 1, rx = 2, tx = 24 }
+qmap = "v5"
+dl_datagrams = 16
+dl_datagram_size = 8192
+mtu_max = 1492
+
+# The stock Android build's properties, which the modem expects the IMS
+# connection manager to report before it registers for VoLTE.
+[ims]
+manufacturer = "OnePlus"
+model = "PKR110"
+build = "PKR110_17.0.0.102(CN01)"
+release = "17"
+sdk = "37"
