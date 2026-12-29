@@ -9,6 +9,8 @@ permissions:
 env:
   KERNEL_REPOSITORY: venti1112/linux
   KERNEL_REF: hummer
+  PHONEWAVE_REPOSITORY: venti1112/phonewave
+  PHONEWAVE_REF: hummer
   BOOT_PARTITION_SIZE: "100663296"
   BOOT_SALT: 8af727db05be0c7b1cb4ef324e2bba26c4588830ab6f5999a49fffe3b38ef6c9
   INIT_BOOT_PARTITION_SIZE: "8388608"
@@ -198,6 +200,14 @@ jobs:
         with:
           path: linux-hummer
 
+      - name: Check out Phonewave
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.PHONEWAVE_REPOSITORY }}
+          ref: ${{ env.PHONEWAVE_REF }}
+          path: phonewave
+          fetch-depth: 0
+
       - name: Download kernel artifacts
         uses: actions/download-artifact@v8
         with:
@@ -314,6 +324,7 @@ jobs:
           sudo install -m 0644 /etc/resolv.conf "$STAGE/etc/resolv.conf"
           sudo mkdir -p "$STAGE/hummer-build"
           sudo cp -a linux-hummer/packages/. "$STAGE/hummer-build/"
+          sudo cp -a phonewave "$STAGE/hummer-build/phonewave"
           sudo cp linux-hummer/rootfs/packages.txt "$STAGE/hummer-build/packages.txt"
           sudo cp linux-hummer/keys/denial-repo-key.asc "$STAGE/hummer-build/denial-repo-key.asc"
           sudo cp out/kernel-modules.tar.zst "$STAGE/hummer-build/kernel-modules.tar.zst"
@@ -341,7 +352,9 @@ jobs:
           mkdir -p out
           find "$STAGE/hummer-build" -maxdepth 2 -name 'hummer-*.pkg.tar.*' \
             -exec sudo cp -t out {} +
-          sudo chown "$(id -u):$(id -g)" out/hummer-*.pkg.tar.*
+          find "$STAGE/hummer-build/phonewave-out" -maxdepth 1 -name '*.pkg.tar.*' \
+            -exec sudo cp -t out {} +
+          sudo chown "$(id -u):$(id -g)" out/*.pkg.tar.*
           sudo find "$STAGE/hummer-build" -mindepth 1 -delete
           sudo rmdir "$STAGE/hummer-build"
           sudo rm -f "$STAGE/etc/resolv.conf"
@@ -387,7 +400,7 @@ jobs:
           (
             cd out
             files=(boot.img init_boot.img rootfs.img system.toml "$zip_name")
-            for pkg in hummer-*.pkg.tar.*; do
+            for pkg in *.pkg.tar.*; do
               [ -f "$pkg" ] && files+=("$pkg")
             done
             sha256sum "${files[@]}" > SHA256SUMS
@@ -403,7 +416,7 @@ jobs:
             out/boot.img
             out/init_boot.img
             out/initramfs.cpio.lz4
-            out/hummer-*.pkg.tar.*
+            out/*.pkg.tar.*
             out/skyward-*.zip
             out/system.toml
             out/SHA256SUMS
