@@ -44,6 +44,25 @@ jobs:
             bc bison ca-certificates clang curl flex git kmod libarchive-tools \
             libelf-dev libssl-dev lld llvm make python3 tar xz-utils zstd
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /opt/ghc \
+            /opt/google \
+            /opt/microsoft \
+            /usr/local/.ghcup \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/local/share/edge
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /mnt/swapfile
+          df -h /
+
       - name: Fetch avbtool
         run: |
           set -euo pipefail
@@ -159,6 +178,25 @@ jobs:
           sudo apt-get install -y \
             ca-certificates cpio curl e2fsprogs file libarchive-tools lz4 \
             python3 tar util-linux zstd
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /opt/ghc \
+            /opt/google \
+            /opt/microsoft \
+            /usr/local/.ghcup \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/local/share/edge
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /mnt/swapfile
+          df -h /
 
       - name: Fetch avbtool
         run: |
