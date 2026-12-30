@@ -25,6 +25,12 @@ jobs:
   kernel:
     name: Kernel and boot image
     runs-on: ubuntu-26.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_MAXSIZE: 3G
     steps:
       - name: Checkout image builder
         uses: actions/checkout@v7
@@ -53,7 +59,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ca-certificates clang curl device-tree-compiler flex git kmod libelf-dev libssl-dev lld llvm make python3 tar xz-utils zlib1g-dev zstd
+          sudo apt-get install -y bc bison build-essential ccache ca-certificates clang curl device-tree-compiler flex git kmod libelf-dev libssl-dev lld llvm make python3 tar xz-utils zlib1g-dev zstd
 
       - name: Fetch avbtool
         run: |
@@ -62,34 +68,38 @@ jobs:
           echo "$AVBTOOL_SHA256  build/avbtool.py" | sha256sum -c -
           chmod +x build/avbtool.py
 
-      - name: Restore kernel build cache
+      - name: Resolve kernel commit
+        id: kernel
+        run: echo "commit=$(git -C linux rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore ccache
         id: build-cache
         continue-on-error: true
         uses: actions/cache/restore@v6
         with:
-          path: ${{ github.workspace }}/build/kernel
-          key: kernel-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-kernel-${{ hashFiles('linux/arch/arm64/configs/defconfig', 'linux/arch/arm64/configs/hummer.config', 'linux-hummer/config/kernel.fragment') }}-${{ steps.kernel.outputs.commit }}
           restore-keys: |
-            kernel-build-
+            ccache-kernel-
 
       - name: Configure kernel
         run: |
           O="$GITHUB_WORKSPACE/build/kernel"
           mkdir -p "$O"
-          make -C linux O="$O" ARCH=arm64 LLVM=1 defconfig
+          make -C linux O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" defconfig
           linux/scripts/kconfig/merge_config.sh -m -O "$O" "$O/.config" linux/arch/arm64/configs/hummer.config
-          make -C linux O="$O" ARCH=arm64 LLVM=1 olddefconfig
+          make -C linux O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" olddefconfig
 
       - name: Build kernel
         run: |
           O="$GITHUB_WORKSPACE/build/kernel"
-          make -C linux O="$O" ARCH=arm64 LLVM=1 -j"$(nproc)" Image modules qcom/sm8750-oneplus-hummer.dtb
+          make -C linux O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" -j"$(nproc)" Image modules qcom/sm8750-oneplus-hummer.dtb
 
       - name: Collect kernel artifacts
         run: |
           O="$GITHUB_WORKSPACE/build/kernel"
           mkdir -p out
-          release="$(make -C linux O="$O" ARCH=arm64 LLVM=1 -s kernelrelease)"
+          release="$(make -C linux O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" -s kernelrelease)"
           echo "$release" > out/kernel-release.txt
           git -C linux rev-parse HEAD > out/kernel-commit.txt
           cp "$O/arch/arm64/boot/Image" out/Image
@@ -102,7 +112,7 @@ jobs:
           O="$GITHUB_WORKSPACE/build/kernel"
           M="$GITHUB_WORKSPACE/build/modules"
           mkdir -p "$M/usr"
-          make -C linux O="$O" ARCH=arm64 LLVM=1 INSTALL_MOD_PATH="$M/usr" INSTALL_MOD_STRIP=--strip-unneeded modules_install
+          make -C linux O="$O" ARCH=arm64 LLVM=1 CC="ccache clang" INSTALL_MOD_PATH="$M/usr" INSTALL_MOD_STRIP=--strip-unneeded modules_install
           release="$(tr -d '\r\n' < out/kernel-release.txt)"
           find "$M/usr/lib/modules/$release" -maxdepth 1 -type l \( -name build -o -name source \) -delete
 
@@ -115,12 +125,16 @@ jobs:
       - name: Create boot image
         run: python3 linux-hummer/scripts/make-boot-image.py boot
 
-      - name: Save kernel build cache
+      - name: Show ccache stats
+        if: always()
+        run: ccache -s
+
+      - name: Save ccache
         if: always() && steps.build-cache.outputs.cache-hit != 'true' && steps.build-cache.outputs.cache-primary-key != ''
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
-          path: ${{ github.workspace }}/build/kernel
+          path: ${{ github.workspace }}/.ccache
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
       - name: Upload kernel artifacts
