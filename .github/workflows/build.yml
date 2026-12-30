@@ -91,7 +91,7 @@ jobs:
           path: ${{ github.workspace }}/.ccache
           key: ccache-kernel-${{ hashFiles('linux/arch/arm64/configs/defconfig', 'linux/arch/arm64/configs/hummer.config', 'linux-hummer/config/kernel.fragment') }}-${{ steps.kernel.outputs.commit }}
           restore-keys: |
-            ccache-kernel-${{ hashFiles('linux/arch/arm64/configs/defconfig', 'linux/arch/arm64/configs/hummer.config', 'linux-hummer/config/kernel.fragment') }}-
+            ccache-kernel-
 
       - name: Build kernel and create boot.img
         run: |
