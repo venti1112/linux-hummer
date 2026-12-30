@@ -271,6 +271,10 @@ jobs:
           find build/rootfs-stage/hummer-build -maxdepth 2 -name 'hummer-*.pkg.tar.*' -exec sudo cp -t out {} +
           find build/rootfs-stage/hummer-build/phonewave-out -maxdepth 1 -name '*.pkg.tar.*' -exec sudo cp -t out {} +
           sudo chown "$(id -u):$(id -g)" out/*.pkg.tar.*
+          for pkg in out/*:*; do
+            [ -f "$pkg" ] || continue
+            mv -- "$pkg" "${pkg//:/_}"
+          done
 
       - name: Clean up rootfs tree
         run: |
