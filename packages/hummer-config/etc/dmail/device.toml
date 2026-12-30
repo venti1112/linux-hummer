@@ -14,6 +14,6 @@ mtu_max = 1492
 [ims]
 manufacturer = "OnePlus"
 model = "PKR110"
-build = "PKR110_17.0.0.102(CN01)"
+build = "AP3A.240617.008"
 release = "17"
 sdk = "37"
