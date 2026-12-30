@@ -2,7 +2,7 @@
 
 OnePlus Ace 5 Pro（`hummer` / `PKR110`）Linux 7.4 构建与 Skyward 双系统打包仓库。
 
-仓库只保留 GitHub Actions 工作流和 chroot 内脚本，不提供本地手动构建脚本。外部步骤全部写在 `.github/workflows/build.yml`，进入 Arch Linux ARM chroot 后只执行 `packages/install-in-chroot.sh`。
+仓库由 GitHub Actions 工作流、Python 辅助脚本和 chroot 内脚本组成。工作流步骤直接写在 `.github/workflows/build.yml` 中，只有 Python 逻辑放在 `scripts/` 下；进入 Arch Linux ARM chroot 后执行 `packages/install-in-chroot.sh`。
 
 ## 目录
 
@@ -11,7 +11,8 @@ OnePlus Ace 5 Pro（`hummer` / `PKR110`）Linux 7.4 构建与 Skyward 双系统�
 | `packages/hummer-firmware/` | 固件文件与 `PKGBUILD`，文件直接放在包目录的 `usr/lib/firmware/` 下 |
 | `packages/hummer-kernel-modules/` | 模块包 `PKGBUILD`；内核模块由工作流传入，在 chroot 内解到包目录的 `usr/lib/modules/` |
 | `packages/hummer-config/` | 配置文件和 `PKGBUILD`，`etc/`、`usr/` 直接放在包目录内 |
-| `packages/install-in-chroot.sh` | 唯一脚本：chroot 内安装官方包、执行 `makepkg -si`、启用/屏蔽 systemd 单元 |
+| `packages/install-in-chroot.sh` | chroot 内脚本：安装官方包、执行 `makepkg -si`、启用/屏蔽 systemd 单元 |
+| `scripts/` | Python 辅助脚本：生成 boot/init_boot 镜像与 AVB footer、打包 Skyward zip |
 | `initramfs/` | 第一阶段 `/init` 与静态 BusyBox 包 |
 | `rootfs/` | 官方包列表和 `pacman.conf` |
 | `config/kernel.fragment` | 内核尚未包含 `CONFIG_BLK_DEV_DM=y` 时的备用 fragment |
